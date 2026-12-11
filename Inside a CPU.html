@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inside a CPU: from package to transistor</title>
+<meta name="claude:search" content="An interactive 3D journey into a chiplet desktop CPU across five levels: the LGA package with two compute dies and an I/O die, the floorplan of a die with 8 cores and L3 cache, the blocks of one core, a CMOS logic gate, and an NMOS transistor. At each level you scroll to pull the layers apart, drag to rotate, click a layer to read what it does, then dive into the highlighted spot. A powers-of-ten style exploded view of a CPU.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: technical and calm, like a guided tour of a fab
+   IDEA: "powers of ten" for a CPU: each level explodes, then dives into the marked spot
+   PICTURE: the 3D model of the current level, most of the first screen
+   COLOUR and TYPE: lab-dark ground, real material and layout-layer colours; IBM Plex Sans + Plex Mono for numbers
+   LAYOUT: level path on top, large figure left, layer panel right; stacked below 900px */
+:root{color-scheme:light dark;--bg:light-dark(#eef1f4,#0a1018);--panel:light-dark(#ffffff,#111924);--ink:light-dark(#0d1420,#e6ebf2);--mut:light-dark(#566173,#8d99aa);--line:light-dark(#d6dce3,#1f2b3b);--fig:light-dark(#e3e8ee,#0d1520);--dot:light-dark(rgba(13,20,32,.13),rgba(200,215,235,.09));--hi:#ffb020}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--hi);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{padding:20px max(4vw,16px) 12px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 24px}
+h1{margin:0;font-size:clamp(26px,3.4vw,38px);line-height:1.05;font-weight:600;letter-spacing:-.01em}
+#crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+#crumbs button{min-height:38px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:14px;display:flex;align-items:center;gap:8px}
+#crumbs button b{font-family:"IBM Plex Mono",monospace;font-weight:500;color:var(--mut);font-size:12px}
+#crumbs button[aria-current=step]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#crumbs button[aria-current=step] b{color:inherit;opacity:.7}
+#crumbs span{color:var(--mut)}
+</style>
+<header>
+  <h1>Inside a CPU</h1>
+  <nav id="crumbs" aria-label="Zoom levels"></nav>
+</header>
+
+<style>
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;padding:0 max(4vw,16px) 28px}
+.fig{position:relative;min-height:560px;height:calc(100vh - 140px);max-height:880px;border-radius:14px;overflow:hidden;border:1px solid var(--line);
+  background:radial-gradient(circle,var(--dot) 1px,transparent 1.3px) 0 0/22px 22px,var(--fig);touch-action:none}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
+.fig canvas.drag{cursor:grabbing}
+#labels{position:absolute;inset:0;pointer-events:none}
+.lab{position:absolute;left:0;top:0;display:flex;align-items:center;gap:7px;font-size:13px;white-space:nowrap;transform:translate(-9999px,0)}
+.lab i{width:18px;height:1px;background:var(--mut)}
+.lab b{font-weight:500;padding:2px 8px;border-radius:6px;background:var(--panel);border:1px solid var(--line)}
+#tip{position:absolute;left:0;top:0;pointer-events:none;padding:5px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--line);font-size:13px;opacity:0;transition:opacity .12s;white-space:nowrap}
+#tip.on{opacity:1}
+.bar{position:absolute;left:12px;right:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:8px 10px;border-radius:12px;background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);backdrop-filter:blur(6px)}
+.btn{min-height:40px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-weight:500;white-space:nowrap}
+.btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.on{background:var(--hi);color:#1a1200;border-color:var(--hi)}
+.btn.go{background:var(--hi);color:#1a1200;border-color:var(--hi);margin-left:auto}
+.bar label{display:flex;align-items:center;gap:8px;flex:1 1 160px;font-size:14px;color:var(--mut)}
+.bar input[type=range]{flex:1;accent-color:var(--hi);height:28px}
+#extra{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:14px}
+#extra .st{color:var(--mut)}
+#extra .st b{font-family:"IBM Plex Mono",monospace;color:var(--ink);font-weight:500}
+</style>
+<main class="wrap">
+  <div class="fig" id="fig">
+    <canvas id="c" aria-label="3D model of the current zoom level"></canvas>
+    <div id="labels"></div>
+    <div id="tip"></div>
+    <div class="bar">
+      <button class="btn pri" id="toggle" type="button">Explode</button>
+      <label for="ex">Together <input id="ex" type="range" min="0" max="1000" value="0" aria-label="Layer separation"> Apart</label>
+      <div id="extra"></div>
+      <button class="btn go" id="deep" type="button"></button>
+    </div>
+  </div>
+
+<style>
+aside{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.card h2{margin:0 0 8px;font-size:15px;font-weight:600}
+#list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+#list button{width:100%;display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:10px;min-height:40px;padding:4px 8px;border:0;border-radius:9px;background:none;cursor:pointer;text-align:left}
+#list button:hover,#list button.sel{background:color-mix(in srgb,var(--ink) 8%,transparent)}
+#list button.sel{box-shadow:inset 0 0 0 1px var(--line)}
+#list button.tg span::after{content:" ●";color:var(--hi);font-size:11px}
+#list i{width:20px;height:14px;border-radius:3px;border:1px solid rgba(0,0,0,.25)}
+#list small{font-family:"IBM Plex Mono",monospace;font-size:12px;color:var(--mut);white-space:nowrap}
+#info .k{margin:0 0 4px;font-size:13px;color:var(--mut);font-family:"IBM Plex Mono",monospace}
+#info h3{margin:0 0 6px;font-size:20px;line-height:1.15;font-weight:600}
+#info p{margin:0;color:var(--mut);font-size:15px}
+#info .hint{margin-top:10px;color:var(--ink);font-size:14px}
+.note{font-size:13px;color:var(--mut);margin:0}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}.fig{height:72vh;min-height:460px}}
+@media(max-width:600px){#labels{display:none}.bar label{flex-basis:100%}.btn.go{margin-left:0}}
+</style>
+  <aside>
+    <section class="card" id="info" aria-live="polite"></section>
+    <section class="card">
+      <h2>Layers, top to bottom</h2>
+      <ul id="list"></ul>
+    </section>
+    <p class="note">Illustrative model, not to scale: each level zooms in tens to thousands of times over the previous one, and a real chip has far more bumps, metal layers and transistors. The layout is inspired by real chiplet CPUs but simplified; the marking on the lid is a made-up name.</p>
+  </aside>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+const sm=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);},lerp=(a,b,t)=>a+(b-a)*t,D2R=Math.PI/180;
+const rng=s=>()=>{s=(s+0x6D2B79F5)|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+function tex(fn,s=1024){const c=document.createElement('canvas');c.width=c.height=s;fn(c.getContext('2d'),s);const t=new THREE.CanvasTexture(c);t.anisotropy=8;t.userData=t.userData||{};t.userData.fn=fn;return t;}
+const mat=(c,o={})=>new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:.7,metalness:.05,transparent:true},o));
+const box=(w,h,d,m,x=0,y=0,z=0)=>{const me=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);me.position.set(x,y,z);me.castShadow=me.receiveShadow=true;return me;};
+const faces=(side,top)=>[side,side,top,side,side,side];
+const UNIT=new THREE.BoxGeometry(1,1,1);UNIT.userData.keep=1;
+function inst(geo,m,arr){const im=new THREE.InstancedMesh(geo,m,arr.length),o=new THREE.Object3D();
+  arr.forEach((a,i)=>{o.position.set(a[0],a[1],a[2]);o.scale.set(a[3]||1,a[4]||1,a[5]||1);o.updateMatrix();im.setMatrixAt(i,o.matrix);});im.castShadow=im.receiveShadow=true;return im;}
+
+// ===================================================================== level 1: the package
+const BALL=[];for(let i=0;i<10;i++)for(let j=0;j<10;j++)BALL.push([-5.625+i*1.25,-5.625+j*1.25]);
+const BUMP=[];for(let i=0;i<14;i++)for(let j=0;j<14;j++)BUMP.push([-2.6+i*.4,-2.6+j*.4]);
+const pcbTex=tex((g,s)=>{const k=s/18;g.fillStyle='#1d6a43';g.fillRect(0,0,s,s);g.strokeStyle='rgba(214,160,90,.55)';g.lineWidth=k*.14;
+  for(const [x,y] of BALL){if(Math.max(Math.abs(x),Math.abs(y))<5)continue;const X=(x+9)*k,Y=(y+9)*k,ex=x>4?18:x<-4?0:null,ey=y>4?18:y<-4?0:null;g.beginPath();g.moveTo(X,Y);if(ex!==null)g.lineTo(ex*k,Y);else g.lineTo(X,ey*k);g.stroke();}
+  g.fillStyle='#d6a05a';for(const [x,y] of BALL){g.beginPath();g.arc((x+9)*k,(y+9)*k,k*.33,0,7);g.fill();}});
+const subTex=tex((g,s)=>{const k=s/14;g.fillStyle='#2b5a3c';g.fillRect(0,0,s,s);g.lineWidth=k*.07;
+  BALL.forEach(([x,y],n)=>{const bx=x*.42,by=y*.42;g.strokeStyle=n%3?'rgba(206,140,72,.5)':'rgba(230,170,96,.8)';g.beginPath();g.moveTo((bx+7)*k,(by+7)*k);g.lineTo((x+7)*k,(by+7)*k);g.lineTo((x+7)*k,(y+7)*k);g.stroke();g.fillStyle='#b9824a';g.beginPath();g.arc((x+7)*k,(y+7)*k,k*.12,0,7);g.fill();});
+  g.fillStyle='#c79a5e';for(const [x,y] of BUMP){g.beginPath();g.arc((x+7)*k,(y+7)*k,k*.09,0,7);g.fill();}});
+const dieTex=tex((g,s)=>{const gr=g.createLinearGradient(0,0,s,s);gr.addColorStop(0,'#6e7690');gr.addColorStop(.5,'#525a72');gr.addColorStop(1,'#646c86');g.fillStyle=gr;g.fillRect(0,0,s,s);
+  g.strokeStyle='rgba(255,255,255,.06)';g.lineWidth=2;for(let i=0;i<s;i+=s/24){g.beginPath();g.moveTo(i,0);g.lineTo(i,s);g.stroke();g.beginPath();g.moveTo(0,i);g.lineTo(s,i);g.stroke();}},512);
+
+// ===================================================================== shared: glowing paths that follow the layers
+function paths(api,defs,color,r){const M=new THREE.MeshBasicMaterial({color,transparent:true,opacity:0});
+  const T=defs.map(p=>({p,m:new THREE.Mesh(new THREE.BufferGeometry(),M)}));let te=-1;
+  return {objs:T.map(t=>t.m),tick(dt,e,on,clk){
+    if(Math.abs(e-te)>.002){for(const t of T){const path=new THREE.CurvePath(),v=t.p.map(([x,z,k,f])=>new THREE.Vector3(x,api.at(k,f,e)+(f>=1?.04:0),z));
+      for(let i=0;i<v.length-1;i++)path.add(new THREE.LineCurve3(v[i],v[i+1]));t.m.geometry.dispose();t.m.geometry=new THREE.TubeGeometry(path,v.length*10,r,6,false);}te=e;}
+    M.opacity+=((on?.75+.25*Math.sin(clk*4):0)-M.opacity)*(1-Math.exp(-dt*10));for(const t of T)t.m.visible=M.opacity>.01;}};}
+function modeButtons(el,defs,get,set){el.innerHTML=defs.map(([k,t])=>`<button class="btn" type="button" data-m="${k}" aria-pressed="false">${t}</button>`).join('');
+  el.onclick=ev=>{const b=ev.target.closest('[data-m]');if(!b)return;set(get()===b.dataset.m?'':b.dataset.m);
+    el.querySelectorAll('[data-m]').forEach(x=>{x.classList.toggle('on',x.dataset.m===get());x.setAttribute('aria-pressed',String(x.dataset.m===get()));});};}
+
+// ===================================================================== level 1: the CPU package
+const DIES=[{x:-2.2,z:-2.4,w:3.4,d:2.2,io:0},{x:2.2,z:-2.4,w:3.4,d:2.2,io:0},{x:0,z:1.8,w:5.2,d:3.2,io:1}];
+const LANDS=[];for(let i=0;i<18;i++)for(let j=0;j<18;j++)LANDS.push([-6.8+i*.8,-6.8+j*.8]);
+const DBUMP=[];for(const D of DIES)for(let x=D.x-D.w/2+.25;x<D.x+D.w/2-.1;x+=.4)for(let z=D.z-D.d/2+.25;z<D.z+D.d/2-.1;z+=.4)DBUMP.push([x,z]);
+const cpuSubTex=tex((g,s)=>{const k=s/14,P=(x,z)=>[(x+7)*k,(z+7)*k];g.fillStyle='#3d4a2f';g.fillRect(0,0,s,s);
+  g.lineWidth=k*.06;g.strokeStyle='rgba(222,160,90,.75)';
+  for(let i=0;i<9;i++){for(const sx of [-1,1]){const a=P(sx*(1.2+i*.12),-1.4),b=P(sx*(1.2+i*.12),-.2),c=P(sx*(.4+i*.12),.4);g.beginPath();g.moveTo(...a);g.lineTo(...b);g.lineTo(...c);g.stroke();}}
+  g.strokeStyle='rgba(206,140,72,.45)';for(const [x,z] of LANDS){if(Math.max(Math.abs(x),Math.abs(z))<4.5)continue;const a=P(x*.55,z*.55),b=P(x,z);g.beginPath();g.moveTo(...a);g.lineTo(b[0],a[1]);g.lineTo(...b);g.stroke();}
+  g.fillStyle='#c79a5e';for(const [x,z] of DBUMP){const p=P(x,z);g.beginPath();g.arc(p[0],p[1],k*.08,0,7);g.fill();}});
+const cpuLidTex=tex((g,s)=>{const R=rng(4);g.fillStyle='#c9cdd3';g.fillRect(0,0,s,s);for(let i=0;i<5000;i++){g.fillStyle=R()<.5?'rgba(255,255,255,.05)':'rgba(90,95,105,.05)';g.fillRect(R()*s,R()*s,R()*s*.2,1);}
+  g.fillStyle='#2a2f38';g.beginPath();g.moveTo(s*.05,s*.05);g.lineTo(s*.14,s*.05);g.lineTo(s*.05,s*.14);g.fill();g.textAlign='center';g.font=`600 ${s*.08}px "IBM Plex Mono",monospace`;g.fillText('DEMO CPU 8C',s/2,s*.46);
+  g.font=`${s*.05}px "IBM Plex Mono",monospace`;g.fillStyle='#4a505c';g.fillText('LGA · chiplet · 2026',s/2,s*.57);g.fillText('VN 2650 B2',s/2,s*.65);});
+function mkCpuPkg(api){
+  const L=[
+   {id:'sock',n:'LGA socket on the motherboard',s:'LGA',c:'#2a2d33',t:.8,lx:8.8,d:'The socket on the motherboard, with thousands of spring pins. A desktop CPU is not soldered down; a metal frame clamps it onto the socket, so it can be swapped out.',
+    build(G,l){G.add(box(17,.5,17,mat(l.c,{roughness:.6}),0,.25));G.add(inst(UNIT,mat('#e2b955',{metalness:.85,roughness:.3}),LANDS.map(([x,z])=>[x,.62,z,.13,.24,.13])));}},
+   {id:'sub',n:'Package substrate',s:'build-up',c:'#3d4a2f',t:.9,lx:7.3,d:'A multilayer circuit board that carries all three dies. Its underside has gold-plated lands that touch the socket pins; inside it runs high-speed die-to-die links and hundreds of power connections.',
+    build(G,l){G.add(box(14,l.t,14,faces(mat('#2e3824'),mat('#fff',{map:cpuSubTex,roughness:.5})),0,l.t/2));
+      G.add(inst(UNIT,mat('#e2b955',{metalness:.85,roughness:.3}),LANDS.map(([x,z])=>[x,-.02,z,.46,.04,.46])));
+      const body=mat('#c9a36d',{roughness:.5}),end=mat('#d7dbe0',{metalness:.7,roughness:.3});
+      for(let k=0;k<4;k++)for(let i=-2;i<=2;i++){const a=k*Math.PI/2,p=i*2.2,q=6.45,cap=new THREE.Group();
+        cap.add(box(.5,.32,.42,body),box(.16,.34,.44,end,-.32),box(.16,.34,.44,end,.32));cap.position.set(Math.cos(a)*q-Math.sin(a)*p,l.t+.17,Math.sin(a)*q+Math.cos(a)*p);cap.rotation.y=-a+Math.PI/2;G.add(cap);}}},
+   {id:'bump',n:'Bump C4',s:'flip-chip',c:'#d9dde3',t:.22,lx:3.6,d:'Each die connects to the substrate through its own bump array. Most bumps carry power: a CPU can draw more than 100 A at full load.',
+    build(G,l){G.add(inst(new THREE.SphereGeometry(.11,12,8),mat(l.c,{metalness:.7,roughness:.3}),DBUMP.map(([x,z])=>[x,.11,z])));}},
+   {id:'uf',n:'Underfill',s:'epoxy',c:'#d8c49a',t:.22,zAt:1.7,base:.5,lx:3.9,d:'Epoxy filling the gap under each die, so the bumps do not crack as the CPU heats up and cools down thousands of times.',
+    build(G,l){const m=mat(l.c,{roughness:.4});for(const D of DIES)G.add(box(D.w+.3,l.t,D.d+.3,m,D.x,l.t/2,D.z));}},
+   {id:'die',n:'Dies (chiplets)',s:'2 CCD + IOD',c:'#59627a',t:.55,lx:4,d:'Two compute dies (CCDs) built on the most advanced node hold the cores and L3 cache. The I/O die, built on a cheaper node, holds the memory controller, PCIe and USB. Splitting the chip into chiplets raises yield and lowers cost. The yellow box marks CCD 0.',
+    build(G,l){const side=mat('#3c4254',{roughness:.35,metalness:.3});for(const D of DIES)G.add(box(D.w,l.t,D.d,faces(side,mat(D.io?'#c3c9d8':'#fff',{map:dieTex,roughness:.22,metalness:.45})),D.x,l.t/2,D.z));}},
+   {id:'tim',n:'Solder indium (STIM)',s:'In',c:'#b9bec6',t:.08,lx:3.6,d:'Indium metal soldered directly between die and lid; it conducts heat many times better than thermal paste.',
+    build(G,l){const m=mat(l.c,{metalness:.6,roughness:.45});for(const D of DIES)G.add(box(D.w-.15,l.t,D.d-.15,m,D.x,l.t/2,D.z));}},
+   {id:'ihs',n:'Heat spreader (IHS)',s:'Cu + Ni',c:'#c9cdd3',t:.45,lx:7.3,d:'A nickel-plated copper lid. It protects the dies when the cooler is clamped down and spreads the heat out. The corner triangle marks the socket orientation.',
+    build(G,l){const s=mat(l.c,{metalness:.7,roughness:.32}),h=l.z-L[1].z-L[1].t;G.add(box(12,l.t,12,faces(s,mat('#fff',{map:cpuLidTex,metalness:.55,roughness:.35})),0,l.t/2));
+      for(const [w,d,x,z] of [[12,.5,0,5.75],[12,.5,0,-5.75],[.5,11,5.75,0],[.5,11,-5.75,0]])G.add(box(w,h,d,s,x,-h/2,z));}}
+  ];
+  const link=paths(api,[
+    [[-2.2,-2.4,4,.02],[-1.4,-1.6,4,0],[-1.4,-1.6,2,.5],[-1.4,-1.6,1,1],[-.6,.6,1,1],[-.6,.6,2,.5],[-.6,.6,4,0],[-.6,1.6,4,.02]],
+    [[2.2,-2.4,4,.02],[1.4,-1.6,4,0],[1.4,-1.6,2,.5],[1.4,-1.6,1,1],[.6,.6,1,1],[.6,.6,2,.5],[.6,.6,4,0],[.6,1.6,4,.02]],
+    [[1.8,2.6,4,.02],[2.2,2.8,4,0],[2.2,2.8,2,.5],[2.2,2.8,1,1],[6,4.4,1,1],[6,4.4,1,0],[6,4.4,0,1],[6,4.4,0,.4]],
+    [[-1.8,2.6,4,.02],[-2.2,2.8,4,0],[-2.2,2.8,2,.5],[-2.2,2.8,1,1],[-6,4.4,1,1],[-6,4.4,1,0],[-6,4.4,0,1],[-6,4.4,0,.4]]],0x5fe3ff,.07);
+  const heat=paths(api,[-2.2,2.2].flatMap(x=>[-.5,.5].map(dx=>[[x+dx,-2.4,4,.4],[x+dx,-2.4,6,1],[x+dx*5,-2.4-1.5,6,1.02]])),0xff6a2a,.1);
+  let mode='';const hot={die:1,tim:.8,ihs:.5};
+  const TXT={link:['Data path between chiplets','The two CCDs are not wired directly to each other or to RAM. Data goes down into the substrate and along die-to-die links to the I/O die; only the I/O die reaches DDR5 memory, PCIe and USB through the LGA pins.'],
+             heat:['Heat path','Heat concentrates in the two CCDs, where the cores run fastest. It flows through the indium into the IHS, then through thermal paste into the air or liquid cooler. The I/O die runs much cooler.']};
+  return {L,objs:[...link.objs,...heat.objs],h:'A chiplet desktop CPU',
+    p:'One package holds three dies: two compute dies and an I/O die, much like AMD Ryzen. Desktop CPUs use LGA: the package underside has flat lands, and the spring pins live on the socket.',
+    target:{layer:4,x:-2.2,y:.28,z:-2.4,w:3.6,h:.75,d:2.4},
+    override:()=>mode?TXT[mode]:null,dim:l=>mode==='link'&&(l.id==='ihs'||l.id==='tim'||l.id==='uf')?.15:null,
+    extra(el){modeButtons(el,[['link','Die-to-die data'],['heat','Heat path']],()=>mode,m=>{mode=m;if(m)api.open();api.clearSel();});},
+    tick(dt,e,clk){link.tick(dt,e,mode==='link',clk);heat.tick(dt,e,mode==='heat',clk);
+      for(const l of L){const h=mode==='heat'&&hot[l.id]?hot[l.id]*(.55+.15*Math.sin(clk*3)):0;for(const m of l.mats)if(m.emissive)m.emissive.setRGB(h*.9,h*.28,h*.05);}}};
+}
+
+// ===================================================================== level 2: a compute die
+const ccdTex=tex((g,s)=>{const k=s/10,R=rng(8);g.fillStyle='#232937';g.fillRect(0,0,s,s);
+  const core=(x,y,w,h,name,l2left)=>{g.fillStyle='#38425a';g.fillRect(x*k,y*k,w*k,h*k);
+    const lx=l2left?x:x+w-1;g.fillStyle='#4b6a93';g.fillRect(lx*k,y*k,1*k,h*k);g.strokeStyle='rgba(255,255,255,.15)';g.lineWidth=1;
+    for(let i=0;i<=10;i++){g.beginPath();g.moveTo(lx*k,(y+i*h/10)*k);g.lineTo((lx+1)*k,(y+i*h/10)*k);g.stroke();}
+    const cx=l2left?x+1.05:x+.05;for(let i=0;i<70;i++){g.fillStyle=`hsla(${[140,20,210,45,320][R()*5|0]},45%,${42+R()*14}%,.85)`;g.fillRect((cx+R()*(w-1.2))*k,(y+.05+R()*(h-.3))*k,(.08+R()*.35)*k,(.06+R()*.2)*k);}
+    g.strokeStyle='rgba(255,255,255,.3)';g.lineWidth=2;g.strokeRect(x*k+1,y*k+1,w*k-2,h*k-2);
+    g.fillStyle='rgba(255,255,255,.9)';g.font=`600 ${k*.3}px "IBM Plex Sans",sans-serif`;g.textAlign='center';g.fillText(name,(cx+(w-1.1)/2)*k,(y+h/2+.1)*k);};
+  for(let r=0;r<4;r++){core(.1,r*2.5+.1,3.4,2.3,'Core '+r,true);core(6.5,r*2.5+.1,3.4,2.3,'Core '+(r+4),false);}
+  g.fillStyle='#3e5b85';g.fillRect(3.7*k,.1*k,2.6*k,9.8*k);g.strokeStyle='rgba(255,255,255,.16)';g.lineWidth=1;
+  for(let i=0;i<=40;i++){g.beginPath();g.moveTo(3.7*k,(.1+i*.245)*k);g.lineTo(6.3*k,(.1+i*.245)*k);g.stroke();}
+  for(let i=0;i<=8;i++){g.beginPath();g.moveTo((3.7+i*.325)*k,.1*k);g.lineTo((3.7+i*.325)*k,9.9*k);g.stroke();}
+  g.fillStyle='#fff';g.font=`600 ${k*.36}px "IBM Plex Sans",sans-serif`;g.textAlign='center';g.fillText('L3 cache',5*k,5.1*k);});
+function mkCcd(){
+  const H=5,R=rng(12);
+  const metal=(id,n,s,pitch,w,h,vh,dir,c,nv,d)=>({id,n,s,c,t:vh+h,lx:5.4,d,build(G,l){
+    const wires=[];for(let k=0;k*pitch<10-1e-6;k++){const q=-H+pitch/2+k*pitch;let pos=-H;
+      while(pos<H){const end=Math.min(H,pos+.8+R()*3);if(end-pos>.3)wires.push(dir==='x'?[(pos+end)/2,vh+h/2,q,end-pos,h,w]:[q,vh+h/2,(pos+end)/2,w,h,end-pos]);pos=end+.25+R()*.9;}}
+    G.add(inst(UNIT,mat(c,{metalness:.55,roughness:.35}),wires));
+    const vias=[];for(let i=0;i<nv;i++){const a=wires[Math.floor(R()*wires.length)],along=(R()-.5)*.8;
+      vias.push(dir==='x'?[a[0]+along*a[3],vh/2,a[2],w*.85,vh,w*.85]:[a[0],vh/2,a[2]+along*a[5],w*.85,vh,w*.85]);}
+    G.add(inst(UNIT,mat('#aeb6c2',{metalness:.6,roughness:.4}),vias));}});
+  const L=[
+   {id:'si',n:'Silicon substrate',s:'bulk',c:'#59627a',t:1.2,lx:5.4,d:'The bulk silicon of the die. In the package it faces up against the indium; the model flips the die over so the circuitry is on top.',
+    build(G,l){G.add(box(10,l.t,10,mat(l.c,{roughness:.35,metalness:.3}),0,l.t/2));}},
+   {id:'feol',n:'Transistor layer',s:'floorplan',c:'#3e5b85',t:.25,lx:5.4,d:'The transistor layer, coloured by floorplan: 8 cores on either side, each with its own L2 cache (the gridded blue strip), and a shared L3 cache in the middle. The yellow box marks Core 0.',
+    build(G,l){G.add(box(10,l.t,10,faces(mat('#232937'),mat('#fff',{map:ccdTex,roughness:.6})),0,l.t/2));}},
+   metal('ml','Local metal','M1–M4',.25,.12,.14,.2,'x','#3d82f0',140,'The finest layers, wiring transistors inside each cell and between nearby cells. A real CPU has around 15 metal layers; the model groups them into 3.'),
+   metal('mi','Intermediate metal','M5–M10',.5,.24,.2,.25,'z','#33b3a6',70,'Wider wires that travel further: connecting blocks within a core, and cores to the L3 cache.'),
+   metal('mg','Global metal','M11–M13',1.25,.6,.45,.4,'x','#c9773f',30,'The thickest layers: the VDD/VSS power grid covering the whole die and the clock distribution network. Over a hundred amps of supply current flow through here.'),
+   {id:'bp',n:'Pad + bump',s:'AP + C4',c:'#d9dde3',t:.6,lx:5.4,d:'The top grid of aluminium pads and bumps that connects the die to the substrate. Bumps cover the whole die face, not just its edges, and most of them carry power.',
+    build(G,l){const al=mat('#c3c7ce',{metalness:.6,roughness:.4}),pv=mat('#7e8ea6',{roughness:.2});pv.userData.base=.3;G.add(box(10,.05,10,pv,0,.36));
+      const bm=mat(l.c,{metalness:.75,roughness:.25}),bg=new THREE.SphereGeometry(.42,24,14,0,Math.PI*2,0,Math.PI*.62);
+      for(let i=0;i<5;i++)for(let j=0;j<5;j++){const x=-4+i*2,z=-4+j*2;G.add(box(.25,.35,.25,al,x,.175,z),box(1,.15,1,al,x,.43,z));const b=new THREE.Mesh(bg,bm);b.position.set(x,.5+.17,z);b.castShadow=true;G.add(b);}}}
+  ];
+  return {L,h:'Inside a compute die',p:'The die is split into 8 cores on either side and a shared L3 cache in the middle. Above the transistor layer sits the metal stack, topped by the bump grid that connects down to the substrate.',
+    target:{layer:1,x:-3.2,y:.15,z:-3.75,w:3.4,h:.32,d:2.3}};
+}
+
+// ===================================================================== level 3: one core
+const sramTex=tex((g,s)=>{g.fillStyle='#4b6a93';g.fillRect(0,0,s,s);g.strokeStyle='rgba(255,255,255,.22)';g.lineWidth=1;for(let i=0;i<=s;i+=8){g.beginPath();g.moveTo(i+.5,0);g.lineTo(i+.5,s);g.stroke();g.beginPath();g.moveTo(0,i+.5);g.lineTo(s,i+.5);g.stroke();}},256);
+const logicTex=tex((g,s)=>{const R=rng(21);g.fillStyle='#d9dde6';g.fillRect(0,0,s,s);for(let i=0;i<900;i++){g.fillStyle=`rgba(${R()*60|0},${R()*60|0},${R()*60|0},${.08+R()*.14})`;g.fillRect(R()*s,R()*s,3+R()*12,2+R()*5);}},256);
+for(const t of [sramTex,logicTex]){t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(3,3);}
+function mkCore(api){
+  const blk=(id,n,s,c,b,tx,d)=>({id,n,s,c,b,t:.3,zAt:.35,ei:1,lc:1,lx:(b[0]+b[2])/2,lz:(b[1]+b[3])/2,d,build(G,l){const [x0,z0,x1,z1]=l.b;
+    G.add(box(x1-x0,l.t,z1-z0,faces(mat(l.c,{roughness:.5}),mat(tx===sramTex?'#fff':l.c,{map:tx,roughness:.5})),(x0+x1)/2,l.t/2,(z0+z1)/2));}});
+  const L=[
+   {id:'base',n:'Core silicon',s:'~4 mm²',c:'#3c4254',t:.35,lx:5.2,lz:3.5,d:'A core is only a few mm² across. The blocks above actually sit side by side in the same transistor layer; the model lifts each block so you can tell them apart.',
+    build(G,l){G.add(box(10,l.t,7,mat(l.c,{roughness:.4,metalness:.25}),0,l.t/2));}},
+   blk('l2','L2 cache','SRAM','#4b6a93',[-4.9,-3.4,-2.2,3.4],sramTex,'The core\'s private cache, made entirely of 6T SRAM cells in regular arrays. It takes up nearly a third of the core area.'),
+   blk('fe','Fetch + branch','front-end','#3fa37a',[-2,-3.4,1,-1.5],logicTex,'Fetches instructions from the L1 instruction cache and predicts which way branches (ifs, loops) will go, so the pipeline never has to stall and wait.'),
+   blk('dec','Decode','decode','#d6a13a',[1.2,-3.4,4.9,-1.5],logicTex,'Translates variable-length x86 instructions into simple micro-ops (uops). The uop cache keeps the results so they need not be decoded again.'),
+   blk('ren','Scheduler (OoO)','OoO','#9a6fd6',[-2,-1.3,4.9,.1],logicTex,'Renames registers and queues uops for out-of-order execution: whichever instruction has its data ready runs first.'),
+   blk('alu','ALU','INT','#e0603a',[-2,.3,1.2,1.8],logicTex,'Integer adders, shifters and comparators, built from tens of thousands of logic gates. The yellow box marks one of those gates.'),
+   blk('fpu','FPU / vector','SIMD','#e0479a',[1.4,.3,4.9,3.4],logicTex,'Floating-point maths and vector instructions that process many numbers at once. This is the largest and hottest block under heavy workloads.'),
+   blk('lsu','Load/Store','LSU','#3d82f0',[-2,2,1.2,3.4],logicTex,'Reads and writes memory through the L1 data cache: the smallest and fastest cache, just a few cycles away.')
+  ];
+  const pipe=paths(api,[[[-1.5,-2.45,2,1.02],[-.5,-2.45,2,1.02],[1.6,-2.45,3,1.02],[2.8,-2.45,3,1.02],[2.8,-.6,4,1.02],[-.4,-.6,4,1.02],[-.4,1.05,5,1.02],[.6,1.05,5,1.02],[.6,2.7,7,1.02],[-1.4,2.7,7,1.02]]],0x5fe3ff,.08);
+  let mode='';
+  return {L,objs:pipe.objs,h:'One CPU core',p:'A core is split into blocks along the instruction pipeline: fetch, decode, schedule, execute, load/store, plus its private L2 cache.',
+    target:{layer:5,x:-.4,y:.15,z:1.05,w:.9,h:.4,d:.6},flat:{p0:52},
+    override:()=>mode?['An instruction through the core','An instruction is fetched, decoded into uops, renamed and scheduled, executed in the ALU, then reads or writes memory through the load/store unit. A modern core has hundreds of instructions in flight in this pipeline at once.']:null,
+    dim:l=>mode&&(l.id==='l2'||l.id==='fpu')?.2:null,
+    extra(el){modeButtons(el,[['pipe','An instruction through the core']],()=>mode,m=>{mode=m;if(m)api.open();api.clearSel();});},
+    tick(dt,e,clk){pipe.tick(dt,e,!!mode,clk);}};
+}
+
+// ===================================================================== level 3: one standard cell
+function mkCell(api){
+  const W=10,HC=14,c=(x,y,s=.6)=>[x-s/2,y-s/2,x+s/2,y+s/2];
+  const rect=(l,opt)=>(G)=>{for(const r of l.r){const w=r[2]-r[0],d=r[3]-r[1],m=mat(l.c,opt);const me=box(w,l.t,d,m,(r[0]+r[2])/2-W/2,l.t/2,-((r[1]+r[3])/2-HC/2));me.userData.net=r[4]||'';G.add(me);meshes.push(me);}};
+  const meshes=[],M={metalness:.5,roughness:.38};
+  const L=[
+   {id:'sub',n:'p-substrate',s:'p-sub',c:'#7a8494',t:1,r:[[0,0,10,7.4,'VSS'],[0,7.4,10,14,'VSS']],d:'p-type silicon. The NMOS sits directly in the substrate, which is tied to VSS.'},
+   {id:'nw',n:'n-well',s:'nwell',c:'#c9a04c',t:.14,r:[[0,7.4,10,14,'VDD']],d:'An n-type doped region that holds the PMOS, tied to VDD.'},
+   {id:'diff',n:'Diffusion',s:'diff',c:'#2fa35a',t:.16,r:[[2.2,9.4,7.8,11.8,''],[2.2,2.2,7.8,4.6,'']],d:'P+ in the n-well forms the PMOS source/drain, N+ in the substrate forms the NMOS. Where poly crosses is the channel. The yellow box marks the NMOS, the next level.'},
+   {id:'ox',n:'Gate oxide',s:'gate ox',c:'#e9e2cf',t:.06,r:[[4.6,9.4,5.4,11.8,'chP'],[4.6,2.2,5.4,4.6,'chN']],d:'A dielectric a few nanometres thick that insulates the gate from the channel.'},
+   {id:'poly',n:'Polysilicon',s:'poly',c:'#d8453b',t:.3,r:[[4.6,1.2,5.4,12.8,'A'],[2.5,6.3,4.6,7.7,'A']],d:'The shared gate of the PMOS and NMOS: this is input A.'},
+   {id:'ct',n:'Contact',s:'licon',c:'#aeb6c2',t:.75,o:M,r:[[...c(3,10.6),'VDD'],[...c(7,10.6),'Y'],[...c(3,3.4),'VSS'],[...c(7,3.4),'Y'],[...c(3.1,7),'A']],d:'Tungsten plugs connecting diffusion and poly up to Metal 1.'},
+   {id:'m1',n:'Metal 1',s:'met1',c:'#3d82f0',t:.36,o:M,r:[[0,13,10,14,'VDD'],[0,0,10,1,'VSS'],[2.6,10.1,3.4,13,'VDD'],[2.6,1,3.4,3.9,'VSS'],[6.6,3.1,7.4,10.9,'Y'],[7.4,6.4,8.1,7.6,'Y'],[2.4,6.3,3.8,7.7,'A']],d:'The VDD and VSS rails, and the strap joining both drains into output Y.'},
+   {id:'v1',n:'Via 1',s:'via',c:'#b98cf0',t:.6,o:M,r:[[...c(3.1,7),'A'],[...c(7.75,7),'Y']],d:'Vias connecting Metal 1 up to Metal 2.'},
+   {id:'m2',n:'Metal 2',s:'met2',c:'#e0479a',t:.36,o:M,r:[[0,6.6,3.5,7.4,'A'],[7.3,6.6,10,7.4,'Y']],d:'Brings pins A and Y out to the cell edge to connect to other cells.'}
+  ];
+  L.forEach(l=>{l.lx=5.3;l.build=rect(l,l.o);});
+  let A=0,el=null;
+  const paint=()=>{const high=new Set(['VDD',A?'A':'Y',A?'chN':'chP']);
+    for(const m of meshes){const n=m.userData.net,on=high.has(n),ch=n.startsWith('ch');m.material.emissive.set(on?(ch?0x7dff9a:0xff9a1f):0);m.material.emissiveIntensity=on?(ch?.9:.32):0;}
+    if(el){el.querySelector('button').textContent='A = '+A;el.querySelector('button').classList.toggle('on',!!A);el.querySelector('.st').innerHTML=`Y = <b>${1-A}</b> · ${A?'NMOS on':'PMOS on'}`;}};
+  return {L,h:'CMOS inverter: Y = NOT A',p:'A logic gate inside the ALU; adders and comparators are built from thousands of cells like this. The two transistors share one gate: A = 0 turns the PMOS on and pulls Y up to VDD; A = 1 turns the NMOS on and pulls Y down to VSS.',
+    target:{layer:2,x:0,y:.08,z:3.6,w:5.9,h:.6,d:2.7},flat:{p0:88,yaw0:0},
+    extra(e){el=e;e.innerHTML='<button class="btn" type="button">A = 0</button><span class="st"></span>';e.querySelector('button').onclick=()=>{A=1-A;paint();};paint();},
+    tick(){if(!meshes._p){meshes._p=1;paint();}}};
+}
+
+// ===================================================================== level 4: one transistor
+function mkFet(){
+  let VG=0,el=null,glow=null,eM=null,im=null;
+  const E=[];const R=rng(5);for(let i=0;i<70;i++){const x=(R()*2-1)*4.2;E.push({x:Math.abs(x)<1.2?Math.sign(x||1)*(1.3+R()*2.9):x,z:(R()*2-1)*3.1,v:.8+R()*.6,ph:R()*6});}
+  const L=[
+   {id:'sub',n:'p-substrate + STI',s:'p-sub',c:'#7a8494',t:2.2,lx:6.3,d:'p-type silicon. The oxide blocks on either side are STI, trenches that isolate this transistor from its neighbours. The thin strip under the gate is where the channel forms.',
+    build(G,l){G.add(box(12,l.t,7,mat(l.c,{roughness:.5,metalness:.15}),0,l.t/2));
+      const sti=mat('#cfd8e3',{roughness:.2});sti.userData.base=.85;G.add(box(1.4,.9,7,sti,-5.3,l.t-.44),box(1.4,.9,7,sti,5.3,l.t-.44));
+      eM=new THREE.MeshBasicMaterial({color:0x7dffd0,transparent:true,opacity:0});eM.userData.own=1;
+      glow=new THREE.Mesh(new THREE.BoxGeometry(2.3,.07,7),eM);glow.position.y=l.t+.005;G.add(glow);
+      const em=new THREE.MeshBasicMaterial({color:0x5fe3ff,transparent:true});em.userData.own=1;
+      im=new THREE.InstancedMesh(new THREE.SphereGeometry(.075,10,8),em,E.length);im.position.y=l.t-.06;G.add(im);}},
+   {id:'sd',n:'Source / Drain (N+)',s:'n+',c:'#2fa35a',t:.5,zAt:1.712,lx:5,d:'Two heavily n-doped regions full of free electrons. Electrons flow from the source (left) to the drain (right).',
+    build(G,l){const m=mat(l.c,{roughness:.55});G.add(box(3.5,l.t,7,m,-2.85,l.t/2),box(3.5,l.t,7,m,2.85,l.t/2));}},
+   {id:'ox',n:'Gate oxide',s:'SiO₂ / high-k',c:'#e9e2cf',t:.08,zAt:2.2,lx:1.5,d:'A dielectric only 1–2 nm thick. Gate voltage creates an electric field through it that pulls electrons up to the silicon surface.',
+    build(G,l){G.add(box(2.2,l.t,7,mat(l.c,{roughness:.3}),0,l.t/2));}},
+   {id:'gate',n:'Gate + spacers',s:'poly / HKMG',c:'#d8453b',t:1,lx:1.8,d:'A poly or metal gate. The nitride spacers on each side self-align the source/drain implant. The gate length is the channel length L.',
+    build(G,l){G.add(box(2.2,l.t,7,mat(l.c,{roughness:.55}),0,l.t/2));const sp=mat('#b9c3cf',{roughness:.4});G.add(box(.35,1.08,7,sp,-1.275,.46),box(.35,1.08,7,sp,1.275,.46));}},
+   {id:'sil',n:'Silicide',s:'NiSi',c:'#8a8f99',t:.06,zAt:2.214,lx:5,d:'A metal–silicon alloy on the source, drain and gate that lowers contact resistance.',
+    build(G,l){const m=mat(l.c,{metalness:.7,roughness:.35});G.add(box(3,l.t,7,m,-2.95,l.t/2),box(3,l.t,7,m,2.95,l.t/2),box(2.2,l.t,7,m,0,1.066+l.t/2));}},
+   {id:'ct',n:'Contact',s:'W',c:'#aeb6c2',t:1.2,zAt:2.274,lx:3.4,d:'Tungsten plugs connecting source, drain and gate up to Metal 1, the same contacts as at the cell level.',
+    build(G,l){const m=mat(l.c,{metalness:.6,roughness:.35});for(const z of [-1.6,.4])G.add(box(.55,l.t,.55,m,-2.9,l.t/2,z),box(.55,l.t,.55,m,2.9,l.t/2,z));G.add(box(.5,l.t-1.066,.5,m,0,(l.t+1.066)/2,2.6));}},
+   {id:'m1',n:'Metal 1',s:'met1',c:'#3d82f0',t:.35,lx:3.6,d:'Separate Metal 1 lines for source, drain and gate. From here, signals climb the metal stack you saw at the die level.',
+    build(G,l){const m=mat(l.c,{metalness:.5,roughness:.38});G.add(box(.8,l.t,4.4,m,-2.9,l.t/2,-.9),box(.8,l.t,4.4,m,2.9,l.t/2,-.9),box(3.4,l.t,.8,m,0,l.t/2,2.6));}}
+  ];
+  const paint=()=>{if(el){const b=el.querySelector('button');b.textContent='VG = '+(VG?'1 V':'0 V');b.classList.toggle('on',!!VG);el.querySelector('.st').innerHTML=VG?'<b>on</b> · inversion channel formed':'<b>off</b> · no channel';}};
+  const o=new THREE.Object3D();
+  return {L,h:'Planar NMOS',p:'VG = 0: no channel, the transistor is off. VG = 1: the field pulls electrons into a thin inversion layer under the oxide, and they flow from source to drain. Newer nodes use FinFET or GAA, but the principle is the same.',
+    flat:{p0:24},
+    extra(e){el=e;e.innerHTML='<button class="btn" type="button">VG = 0 V</button><span class="st"></span>';e.querySelector('button').onclick=()=>{VG=1-VG;paint();};paint();},
+    tick(dt,e,clk){eM.opacity+=((VG?.55+.15*Math.sin(clk*4):0)-eM.opacity)*(1-Math.exp(-dt*8));
+      E.forEach((p,i)=>{if(VG){p.x+=p.v*1.6*dt;if(p.x>4.3)p.x=-4.3;}else if(Math.abs(p.x)<1.25)p.x+=Math.sign(p.x||1)*dt*3;
+        o.position.set(p.x+(VG?0:.05*Math.sin(clk*3+p.ph)),0,p.z+.05*Math.cos(clk*2.6+p.ph));o.updateMatrix();im.setMatrixAt(i,o.matrix);});im.instanceMatrix.needsUpdate=true;}};
+}
+
+// ===================================================================== engine
+const LEVELS=[
+ {crumb:'Package',make:mkCpuPkg,rad:11.5,gap:1.6,p0:36,p1:30,yaw:-34},
+ {crumb:'Compute die',make:mkCcd,rad:8.2,gap:1.4,p0:40,p1:26,yaw:-34},
+ {crumb:'One core',make:mkCore,rad:7.6,gap:1.3,p0:52,p1:44,yaw:-26},
+ {crumb:'Logic gate',make:mkCell,rad:8.6,gap:1.55,p0:88,p1:50,yaw:-32},
+ {crumb:'Transistor',make:mkFet,rad:7.4,gap:1.35,p0:26,p1:22,yaw:-30}
+];
+const fig=$('fig'),cv=$('c'),tip=$('tip'),list=$('list'),info=$('info'),labels=$('labels'),extra=$('extra'),deep=$('deep'),crumbs=$('crumbs'),tg=$('toggle'),ex=$('ex');
+const R3=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true});
+R3.setPixelRatio(Math.min(2,devicePixelRatio||1));R3.shadowMap.enabled=true;R3.shadowMap.type=THREE.PCFSoftShadowMap;
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(34,1,.1,500);
+scene.add(new THREE.HemisphereLight(0xe8efff,0x1a1e26,.75));
+const sun=new THREE.DirectionalLight(0xffffff,.9);sun.position.set(-10,24,12);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-16,right:16,top:16,bottom:-16,near:1,far:80});sun.shadow.bias=-.0006;scene.add(sun);
+const rim=new THREE.DirectionalLight(0x9fc4ff,.35);rim.position.set(12,6,-10);scene.add(rim);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(120,120),new THREE.ShadowMaterial({opacity:.22}));ground.rotation.x=-Math.PI/2;ground.position.y=-.01;ground.receiveShadow=true;scene.add(ground);
+
+let cur=-1,lv=null,L=[],GAP=1.5,TOP=1,objs=[],outline=null;
+let e=0,eT=0,yaw=0,pitch=0,zoom=1,touched=false,autoAt=0,clock=0,hov=-1,sel=-1,dive=null;
+const zb=(k,ee)=>L[k].z+(L[k].ei!=null?L[k].ei:k)*GAP*ee,at=(k,f,ee)=>zb(k,ee)+L[k].t*f;
+const api={at,open:()=>{if(eT<.5)setE(1);touched=true;},clearSel:()=>{sel=-1;syncList();showInfo();}};
+function disposeTree(o){o.traverse(n=>{if(n.geometry&&!n.geometry.userData.keep)n.geometry.dispose();if(n.material)for(const m of [].concat(n.material))m.dispose();});}
+
+function load(i){
+  for(const l of L){scene.remove(l.G);disposeTree(l.G);}for(const o of objs){scene.remove(o);disposeTree(o);}
+  cur=i;const D=LEVELS[i];lv=D.make(api);lv.k=`Level ${i+1} · ${D.crumb}`;L=lv.L;GAP=D.gap;objs=lv.objs||[];
+  let acc=0;L.forEach((l,k)=>{l.i=k;l.z=l.zAt!=null?l.zAt:acc;acc=l.z+l.t;});TOP=acc;
+  for(const l of L){l.mats=[];const G=new THREE.Group();l.G=G;l.build(G,l);
+    G.traverse(o=>{o.userData.l=l;if(o.material)for(const m of [].concat(o.material))if(!m.userData.own&&!l.mats.includes(m))l.mats.push(m);});scene.add(G);}
+  objs.forEach(o=>scene.add(o));
+  outline=null;if(lv.target){const t=lv.target;outline=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(t.w,t.h,t.d)),new THREE.LineBasicMaterial({color:0xffb020,transparent:true}));
+    outline.position.set(t.x,t.y,t.z);outline.raycast=()=>{};L[t.layer].G.add(outline);}
+  list.innerHTML=L.slice().reverse().map(l=>`<li><button type="button" data-i="${l.i}" class="${lv.target&&lv.target.layer===l.i?'tg':''}"><i style="background:${l.c}"></i><span>${esc(l.n)}</span><small>${esc(l.s)}</small></button></li>`).join('');
+  labels.innerHTML=L.map(l=>`<div class="lab">${l.lc?'':'<i></i>'}<b>${esc(l.n)}</b></div>`).join('');
+  extra.innerHTML='';extra.onclick=null;if(lv.extra)lv.extra(extra);
+  const nx=LEVELS[i+1];deep.hidden=!nx;if(nx)deep.textContent=`Dive in: ${nx.crumb} ›`;
+  crumbs.innerHTML=LEVELS.map((d,k)=>`${k?'<span aria-hidden="true">›</span>':''}<button type="button" data-k="${k}" ${k===i?'aria-current="step"':''}><b>${k+1}</b>${esc(d.crumb)}</button>`).join('');
+  e=0;yaw=pitch=0;sel=-1;hov=-1;touched=false;autoAt=clock+(calm?0:1);setE(0);showInfo();
+  try{history.replaceState(null,'','#muc-'+(i+1));}catch(err){}
+}
+function showInfo(){
+  if(sel>=0){const l=L[sel],t=lv.target&&lv.target.layer===sel;
+    info.innerHTML=`<p class="k">${esc(lv.k)} · layer ${sel+1}/${L.length}</p><h3>${esc(l.n)}</h3><p>${esc(l.d)}</p>${t?'<p class="hint">Click this layer again, or the “Dive in” button, to zoom into the yellow box.</p>':''}`;return;}
+  const o=lv.override&&lv.override();
+  info.innerHTML=`<p class="k">${esc(lv.k)}</p><h3>${esc(o?o[0]:lv.h)}</h3><p>${esc(o?o[1]:lv.p)}</p>${!o&&lv.target?'<p class="hint">The yellow box is where the next level zooms in.</p>':''}`;
+}
+function syncList(){list.querySelectorAll('button').forEach(b=>b.classList.toggle('sel',+b.dataset.i===sel));}
+function setE(v){eT=Math.max(0,Math.min(1,v));ex.value=String(Math.round(eT*1000));tg.textContent=eT>.4?'Reassemble':'Explode';}
+function go(to){if(dive||to===cur||to<0||to>=LEVELS.length)return;dive={to,t:0,phase:'out',deep:to===cur+1};tip.classList.remove('on');}
+
+list.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;const i=+b.dataset.i;
+  if(sel===i&&lv.target&&lv.target.layer===i){go(cur+1);return;}sel=sel===i?-1:i;if(sel>=0)api.open();syncList();showInfo();});
+list.addEventListener('mouseover',ev=>{const b=ev.target.closest('button');hov=b?+b.dataset.i:-1;});
+list.addEventListener('mouseleave',()=>{hov=-1;});
+crumbs.addEventListener('click',ev=>{const b=ev.target.closest('button');if(b)go(+b.dataset.k);});
+deep.addEventListener('click',()=>go(cur+1));
+tg.addEventListener('click',()=>{touched=true;if(eT>.4){setE(0);yaw=pitch=0;sel=-1;syncList();showInfo();}else setE(1);});
+ex.addEventListener('input',()=>{touched=true;setE(ex.value/1000);});
+
+let vw=1,vh=1;
+new ResizeObserver(()=>{vw=fig.clientWidth;vh=fig.clientHeight;R3.setSize(vw,vh,false);cam.aspect=vw/vh;cam.updateProjectionMatrix();}).observe(fig);
+const tv=new THREE.Vector3();
+function placeCam(zm,shift){
+  const D=LEVELS[cur],fl=lv.flat||{},k=sm(e),H=TOP+Math.max(...L.map(l=>l.ei!=null?l.ei:l.i))*GAP*e;
+  const p=Math.max(8,Math.min(88,lerp(fl.p0!=null?fl.p0:D.p0,D.p1,k)+pitch))*D2R,y=(lerp(fl.yaw0!=null?fl.yaw0:D.yaw,D.yaw,k)+yaw)*D2R;
+  const t=new THREE.Vector3(.5*k,H*.45,0);
+  if(shift>0&&outline){outline.getWorldPosition(tv);t.lerp(tv,shift);}
+  const fv=cam.fov*Math.PI/360,fh=Math.atan(Math.tan(fv)*cam.aspect),f=Math.min(fv,fh);
+  const rad=Math.hypot(D.rad*(.55+.45*Math.sin(p)),H*.55*Math.cos(p))+(vw>600?1.2*k:0);
+  const dist=rad/Math.tan(f)*1.05/zoom/zm;
+  cam.position.set(t.x+dist*Math.cos(p)*Math.sin(y),t.y+dist*Math.sin(p),t.z+dist*Math.cos(p)*Math.cos(y));cam.lookAt(t);
+}
+
+const ray=new THREE.Raycaster(),mp=new THREE.Vector2();
+function pick(ev){const r=cv.getBoundingClientRect();mp.set((ev.clientX-r.left)/r.width*2-1,-(ev.clientY-r.top)/r.height*2+1);ray.setFromCamera(mp,cam);
+  const focus=hov>=0?hov:sel;for(const h of ray.intersectObjects(L.map(l=>l.G),true)){const l=h.object.userData.l;if(l&&(focus<0||l.i===focus))return l;}return null;}
+let drag=false,moved=0,px=0,py=0;
+cv.addEventListener('pointerdown',ev=>{if(dive)return;drag=true;moved=0;px=ev.clientX;py=ev.clientY;cv.setPointerCapture(ev.pointerId);cv.classList.add('drag');tip.classList.remove('on');touched=true;});
+cv.addEventListener('pointermove',ev=>{
+  if(drag){const dx=ev.clientX-px,dy=ev.clientY-py;px=ev.clientX;py=ev.clientY;moved+=Math.abs(dx)+Math.abs(dy);
+    if(moved>4){yaw-=dx*.35;pitch=Math.max(-40,Math.min(48,pitch+dy*.25));}return;}
+  if(dive)return;const l=pick(ev);if(!l){tip.classList.remove('on');return;}
+  const r=fig.getBoundingClientRect();tip.textContent=l.n;tip.classList.add('on');
+  tip.style.transform=`translate(${Math.min(ev.clientX-r.left+14,vw-tip.offsetWidth-8)}px,${ev.clientY-r.top+16}px)`;
+});
+const up=ev=>{if(!drag)return;drag=false;cv.classList.remove('drag');if(moved<5){const l=pick(ev);
+  if(l&&l.i===sel&&lv.target&&lv.target.layer===l.i){go(cur+1);return;}sel=l?(l.i===sel?-1:l.i):-1;if(sel>=0)api.open();syncList();showInfo();}};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('pointerleave',()=>tip.classList.remove('on'));
+cv.addEventListener('wheel',ev=>{ev.preventDefault();if(dive)return;touched=true;if(ev.ctrlKey){zoom=Math.max(.6,Math.min(2.6,zoom*Math.exp(-ev.deltaY*.01)));return;}setE(eT+(ev.deltaMode===1?ev.deltaY*30:ev.deltaY)*.0012);},{passive:false});
+addEventListener('keydown',ev=>{if(ev.target.closest&&ev.target.closest('input'))return;if(ev.key==='Escape'){sel=-1;syncList();showInfo();setE(0);yaw=pitch=0;}});
+
+let last=0;const v3=new THREE.Vector3();
+function frame(now){
+  const dt=Math.min(.05,last?(now-last)/1000:.016);last=now;clock+=dt;
+  let zm=1,shift=0,alpha=1;
+  if(dive){dive.t+=dt;
+    if(dive.phase==='out'){const T=calm?.01:.8,k=sm(dive.t/T);if(dive.deep){zm=1+3.2*k;shift=k;}else zm=1-.3*k;alpha=1-sm((dive.t-T*.45)/(T*.55));
+      if(dive.t>=T){const d=dive.deep;load(dive.to);dive={phase:'in',t:0,deep:d};alpha=0;}}
+    else{const T=calm?.01:.6,k=1-sm(dive.t/T);zm=dive.deep?1/(1+1.2*k):1+.4*k;alpha=1-k;if(dive.t>=T)dive=null;}}
+  cv.style.opacity=String(alpha);
+  if(!touched&&!dive&&clock>autoAt&&eT===0){setE(1);touched=true;}
+  e=calm?eT:e+(eT-e)*(1-Math.exp(-dt*4.5));
+  const focus=hov>=0?hov:sel;
+  for(const l of L){l.G.position.y=zb(l.i,e);
+    const dm=lv.dim&&lv.dim(l),dim=focus>=0&&l.i!==focus,op=dim?.08:(dm!=null?dm:(l.base||1));
+    for(const m of l.mats){const o2=op*(m.userData.base||1);m.opacity+=(o2-m.opacity)*(1-Math.exp(-dt*12));m.depthWrite=m.opacity>.6;}
+    l.G.traverse(o=>{if(o.isMesh)o.castShadow=!dim;});}
+  if(outline)outline.material.opacity=(.55+.45*Math.sin(clock*3.2))*(focus<0||focus===lv.target.layer?1:.15);
+  if(lv.tick)lv.tick(dt,e,clock);
+  placeCam(zm,shift);
+  const lo=sm((e-.35)/.3),labs=labels.children;
+  L.forEach((l,i)=>{const el=labs[i];if(!el)return;v3.set(l.lx||5.5,zb(i,e)+l.t,l.lz||0).project(cam);
+    el.style.opacity=String(lo*alpha*(focus<0||focus===i?1:.3));el.style.transform=lo>0?`translate(${((v3.x*.5+.5)*vw-(l.lc?el.offsetWidth/2:0)).toFixed(1)}px,${((-v3.y*.5+.5)*vh-11).toFixed(1)}px)`:'translate(-9999px,0)';});
+  R3.render(scene,cam);requestAnimationFrame(frame);
+}
+const m0=/^#muc-([1-5])$/.exec(location.hash);
+load(m0?+m0[1]-1:0);requestAnimationFrame(frame);
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{for(const t of [cpuLidTex,ccdTex]){t.userData.fn(t.image.getContext('2d'),t.image.width);t.needsUpdate=true;}});
+}
+</script>
+</body>
+</html>
